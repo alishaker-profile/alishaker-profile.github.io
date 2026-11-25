@@ -28,8 +28,24 @@
 (function(){var w=window,d=document,L=location,c=w.SITE_CONFIG||{},id=String(c.clarityId||"").trim(),r=d.referrer||"";
 try{var ss=w.sessionStorage,h=ss.getItem("as-ref");if(h!==null){ss.removeItem("as-ref");if(!r||(r.indexOf(L.origin+"/")===0&&/\/(showcase-)?m\.html(\?|$)/.test(r)))r=h}}catch(e){}
 w.__asEntry={hash:L.hash,search:L.search,ref:r};
+/* traffic_type for every visit: internal, friend or external. ?internal_dev=1 marks this browser as yours (kept until 400 days without a visit),
+   ?ref=friend_preview as a friend's (30 days from the first tap, never extended); ?internal_dev=0 clears the mark. The marker is then removed
+   from the address bar, so a link copied from it can't mark the next person. Storage blocked: only the visit carrying the marker counts;
+   a private window forgets the mark when it closes */
+var tt="external",q=null,v=null,fr=false;try{q=new URLSearchParams(L.search);v=q.get("internal_dev");fr=q.get("ref")==="friend_preview"}catch(e){}
+var off=v==="0"||v==="off"||v==="false";if(v!==null&&!off)tt="internal";else if(fr)tt="friend";
+try{var ls=w.localStorage,K="as-tt",now=Date.now(),D=864e5,rd=function(){try{return JSON.parse(ls.getItem(K)||"null")}catch(e){return null}},
+  wr=function(t,x){ls.setItem(K,JSON.stringify({t:t,x:x}))},s=rd();
+  if(off){ls.removeItem(K);s=null}
+  else if(v!==null){wr("internal",now+400*D);s=rd()}
+  else if(fr&&!(s&&s.t==="internal"&&s.x>now)){if(!(s&&s.t==="friend"&&s.x>now))wr("friend",now+30*D);s=rd()}
+  if(s&&s.x>now&&(s.t==="internal"||s.t==="friend")){tt=s.t;if(tt==="internal")wr("internal",now+400*D)}else if(s)ls.removeItem(K);
+}catch(e){}
+try{if(q&&(v!==null||fr)){q.delete("internal_dev");if(fr)q.delete("ref");var qs=q.toString();history.replaceState(history.state,"",L.pathname+(qs?"?"+qs:"")+L.hash)}}catch(e){}
+w.__asTT=tt;
 if(!id)return;
 w.clarity=w.clarity||function(){(w.clarity.q=w.clarity.q||[]).push(arguments)};
+w.clarity("set","traffic_type",tt);if(tt!=="external")w.clarity("set","noise","yes");
 var on=0;function go(){if(on)return;on=1;var t=d.createElement("script");t.async=1;t.src="https://www.clarity.ms/tag/"+id;var y=d.getElementsByTagName("script")[0];y.parentNode.insertBefore(t,y)}
 var n=navigator.connection;
 if(n&&(n.saveData||/^(slow-2g|2g|3g)$/.test(n.effectiveType||""))){["pointerdown","keydown","touchstart","scroll"].forEach(function(e){addEventListener(e,go,{once:true,passive:true,capture:true})});
@@ -1256,7 +1272,8 @@ const $=id=>document.getElementById(id);
 
 /* analytics: Microsoft Clarity, switched on in config.js. Every call goes through clarityCall(): it does nothing when Clarity is off,
    and never throws when an ad-blocker stops the tag (the queued calls just stay in memory) */
-function clarityCall(){try{if(typeof window.clarity==="function")window.clarity.apply(window,arguments)}catch(e){}}
+/* "upgrade" (keep this recording first) is skipped for your own and friends' visits, so they never crowd out real ones */
+function clarityCall(){try{if(arguments[0]==="upgrade"&&window.__asTT&&window.__asTT!=="external")return;if(typeof window.clarity==="function")window.clarity.apply(window,arguments)}catch(e){}}
 /* high-intent actions mark the session once, as a filterable tag, and ask Clarity to keep that recording first */
 const INTENT_VAULT=/^(vault_(style_|notes_|tab_|board_|custom_|input_edit|brand_edit|logo_added|csv_import|print|template|private)|book_after_demo$|(whatsapp|mostaql)_cta_vault$)/;
 const INTENT_CTA=/^(book_call_click|whatsapp_dashboard_click|vault_custom_book|vault_template|vault_private|book_after_demo|bi_commission|tool_book|walkthrough_.+|(whatsapp|mostaql)_(hero|cta|cta_vault|links)|link_(email|phone)|copy_(email|phone))$/;
@@ -1286,9 +1303,9 @@ const FUNNELS={chart_to_prompt_v1:"linkedin_tool_launch"};
   const p=k=>UTM[k]||"";
   let host="";try{host=ENTRY.ref?new URL(ENTRY.ref).hostname.toLowerCase():""}catch(_){}
   const byRef=/(^|\.)behance\.net$/.test(host),byUtm=/^behance(\.net)?$/.test(p("utm_source"));
-  const src=byRef||byUtm?"behance_direct":p("utm_source")||(!host?"direct":host===location.hostname?"internal":host.replace(/^www\./,""));
+  const src=byRef||byUtm?"behance_direct":p("utm_source")||(!host?"direct":host===location.hostname?"same_site":host.replace(/^www\./,""));
   tag("entry_section",entry);if(h)tag("entry_hash",h);tag("traffic_source",src);
-  ["utm_medium","utm_campaign","utm_content"].forEach(k=>{const v=p(k);if(v)tag(k,v)});
+  ["utm_source","utm_medium","utm_campaign","utm_content"].forEach(k=>{const v=p(k);if(v)tag(k,v)});
   if(p("utm_campaign"))tag("campaign",p("utm_campaign"));if(p("utm_content"))tag("placement",p("utm_content"));
   const fn=FUNNELS[p("utm_campaign")];if(fn){tag("funnel",fn);clarityCall("upgrade",fn)}
   if(src==="behance_direct"){tag("behance_signal",byUtm&&byRef?"utm+referrer":byUtm?"utm":"referrer");if(byRef||UTM.fresh)track("behance_landing");clarityCall("upgrade","behance_visit")}
@@ -2017,7 +2034,7 @@ $("waCta").addEventListener("click",()=>track(VARIANT==="show"?"mostaql_cta":"wh
 applyMode();applyLang();tag("lang",lang);tag("variant",VARIANT);
 {const yr=$("yr");if(yr)yr.textContent=new Date().getFullYear()}
 $("fBe").addEventListener("click",()=>track("link_behance_footer"));$("fLi").addEventListener("click",()=>track("link_linkedin_footer"));
-tag("build","v2.3.5");   /* one build for every device since v2.2; the old "desktop" value was on phones too */
+tag("build","v2.3.6");   /* one build for every device since v2.2; the old "desktop" value was on phones too */
 
 /* header state */
 const hdr=$("hdr");const onScroll=()=>hdr.classList.toggle("scrolled",scrollY>8);addEventListener("scroll",onScroll,{passive:true});onScroll();
